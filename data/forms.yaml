@@ -1,0 +1,72 @@
+# 内容形态卡（运营维护）。
+# · forms.<id>：形态 = 在哪个平台以什么结构说话，与场景/品类正交
+# · key 集合 = select_form 的封闭枚举；output 是 save_copy 的产出契约
+# · vocabulary.avoid 是平台级禁用词，与品类卡禁用词叠加生效
+# · angles：同 SKU 多版本时的切入角度轮换池，第 N 版取 angles[(N-1)%len]
+
+forms:
+  taobao_detail:
+    name: 淘宝详情页
+    platform: 淘宝/天猫
+    tone: 专业可信、卖点直给
+    structure: [钩子开头, 卖点分节展开, 参数背书, 信任状, 行动引导]
+    length: { body_min: 300, body_max: 800 }
+    vocabulary: { avoid: [点击链接, 私信下单, 加客服] }
+    output:
+      bullets: { min: 3, max: 8 }
+      min_params: 2
+    angles: [痛点切入, 场景切入, 参数对比]
+    example: |
+      夜里换纸尿裤就怕吵醒宝宝？云柔系列热风无纺布表层，尿液瞬时吸收不反渗。
+      9-14kg 的宝宝翻身也服帖，全域透气腰围不勒小肚肚。L码 44片装，今晚就试试。
+  taobao_title:
+    name: 淘宝商品标题
+    platform: 淘宝/天猫
+    tone: 关键词密度优先、买家搜索语序
+    structure: [核心关键词, 属性词, 卖点词, 规格词]
+    length: { body_max: 30 }
+    output:
+      bullets: { min: 0, max: 0 }
+      min_params: 1
+    example: |
+      云柔婴儿纸尿裤L码44片 热风无纺布亲肤透气 9-14kg
+  douyin_script:
+    name: 抖音短视频脚本
+    platform: 抖音
+    tone: 口语化、快节奏、前3秒抓人
+    structure: [黄金3秒钩子, 痛点共鸣, 产品展示, 参数背书, 行动号召]
+    vocabulary: { avoid: [点击下方链接, 关注领取] }
+    output:
+      bullets: { min: 3, max: 6 }
+      extras: [shots]
+      min_params: 2
+    angles: [痛点切入, 反转剧情, 测评对比]
+    example: |
+      镜1(0-3s)：半夜第三次被娃哭醒，你还在用会反渗的纸尿裤？
+      镜2(3-10s)：换上云柔，倒一杯水进去——表面还是干的。
+      镜3(10-20s)：9-14kg 版型服帖不勒肚，0荧光剂0香精。
+  xhs_note:
+    name: 小红书种草笔记
+    platform: 小红书
+    tone: 第一人称真实体验、生活化、弱销售感
+    structure: [体验开场, 使用场景, 产品植入, 干货总结]
+    vocabulary: { avoid: [私信, 代购, 低价出售] }
+    output:
+      bullets: { min: 2, max: 5 }
+      extras: [tags]
+      tags: { min: 3, max: 5 }
+      min_params: 2
+    example: |
+      用了三周来说个真实感受：夜里终于不用一小时一换了。
+      9-14kg 的宝宝穿 L 码很服帖，红屁屁也消下去了。附我的选购干货。
+  live_script:
+    name: 直播话术
+    platform: 抖音/淘宝直播
+    tone: 热络口语、节奏推进、循环逼单
+    structure: [开场留人, 讲品FAB, 痛点场景, 逼单催付, 答疑互动]
+    output:
+      bullets: { min: 4, max: 8 }
+      min_params: 2
+    example: |
+      刚进来的宝宝先扣个1，今天纸尿裤工厂价直接放。热风无纺布表层，
+      瞬吸不反渗，L码44片今天只要这个数——3、2、1，上链接！
