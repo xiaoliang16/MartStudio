@@ -22,6 +22,7 @@ import { buildAgentSystemPrompt } from "../agents/system-prompt.js";
 import { toToolDefinitions } from "../agents/tool-adapter.js";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { loadCatalog } from "../agents/catalog.js";
+import { loadFormEngine } from "../agents/form-engine.js";
 import { createCatalogTools } from "../agents/catalog-tools.js";
 import { createCopyTool } from "../agents/copy-tools.js";
 import { createScenarioTool } from "../agents/scenario-tools.js";
@@ -77,7 +78,12 @@ export class Gateway {
         this.scenarioSelections.push({ scenarioId, rationale, at: new Date().toISOString() });
         log.info(`场景选择：${scenarioId}（理由：${rationale}）`);
       }),
-      ...createCopyTool(this.cfg.copiesDir),
+      ...createCopyTool(this.cfg.copiesDir, {
+        styles: this.styles,
+        // TODO(task9): forms 引擎将在构造器持有
+        forms: loadFormEngine(join(this.cfg.dataDir, "forms.yaml")),
+        catalog,
+      }),
     ];
     this.businessToolDefs = toToolDefinitions(this.businessTools);
     if (!this.cfg.enableCustomTools) {

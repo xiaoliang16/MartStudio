@@ -15,15 +15,18 @@ export interface CoverageResult {
 
 /**
  * 统一空白与常见全角/变体分隔符:
- * 全角字母数字 → 半角;破折号变体(－ – — ~ ～)→ "-";
+ * 全角字母数字 → 半角;全角百分号 ％ → %(广告法禁用词如 100% 的变体旁路);
+ * 破折号变体(－ – — ~ ～)→ "-";
  * 分隔符变体(+ ＋ ﹢ / ／ , ， 、 ; ;)统一 → "|"(两侧同时折叠,改写换分隔符不误判)。
+ * 导出供合规预检复用:禁用词与文案同一套规范化,变体改写不再绕过硬门禁。
  */
-function normalize(s: string): string {
+export function normalize(s: string): string {
   return s
     .replace(/\s+/g, "")
     .replace(/[０-９Ａ-Ｚａ-ｚ]/g, (c) =>
       String.fromCharCode(c.charCodeAt(0) - 0xfee0),
     )
+    .replace(/％/g, "%")
     .replace(/[－–—~～]/g, "-")
     .replace(/[+＋﹢/／,，、;；]/g, "|");
 }

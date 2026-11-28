@@ -1,17 +1,49 @@
 /**
- * 文案工具:save_copy(产出契约)。
+ * 文案工具:save_copy(产出契约 + 校验链)。
  *
- * 产出契约 = 本工具的参数 schema:模型要存档就必须按"标题+正文+卖点数组"
- * 结构产出,避免"输出 JSON 再解析"的脆弱方案。多版本 = 每篇调用一次,
- * 文件名序号自增:YYYYMMDD-SKU-场景__N.json
+ * 校验链(全部通过才落盘):
+ *   1) 标题/正文非空
+ *   2) form_id 在封闭枚举内
+ *   3) 字数区间(形态卡 length,按 Unicode 码点计数)
+ *   4) bullets 数量区间(形态卡 output.bullets;min=max=0 表示不需要)
+ *   5) extras 必填(shots/tags)+ tags 数量区间
+ *   6) 合规预检:品类卡 + 形态卡禁用词,逐字段高亮
+ *   7) 关键参数最低体现项数(形态卡 output.min_params,商品在目录时)
+ * 覆盖率(软指标)随存档记录,不拦截。SKU 不在目录时跳过 6 的品类侧与 7,记录标记。
  */
 import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Type } from "typebox";
-import type { CustomTool } from "./tools.js";
 import { sanitizeFilename, todayStamp } from "../utils/naming.js";
+import { computeCoverage, normalize, type CoverageResult } from "./coverage.js";
+import type { CustomTool } from "./tools.js";
+import type { Catalog } from "./catalog.js";
+import type { StyleEngine } from "./style-engine.js";
+import type { FormEngine } from "./form-engine.js";
 
-/** 同一"日期+SKU+场景"前缀下的下一个序号,避免覆盖历史文案 */
+export interface CopyToolDeps {
+  styles: StyleEngine;
+  forms: FormEngine;
+  catalog: Catalog;
+}
+
+/** 文案库存档记录(Task 11/12 的 batch 报告/eval 回归将消费) */
+export interface CopyRecord {
+  sku: string;
+  scenarioId: string;
+  formId: string;
+  title: string;
+  body: string;
+  bullets: string[];
+  savedAt: string;
+  extras?: Record<string, string[]>;
+  /** 软指标,只记录不拦截;SKU 不在目录时缺省 */
+  coverage?: CoverageResult;
+  /** SKU 不在目录时的标记(跳过覆盖率与品类禁用词检查) */
+  coverageSkipped?: string;
+}
+
+/** 同一"日期+SKU+形态+场景"前缀下的下一个序号,避免覆盖历史文案 */
 function nextIndex(dir: string, prefix: string): number {
   let max = 0;
   try {
@@ -26,41 +58,137 @@ function nextIndex(dir: string, prefix: string): number {
   return max + 1;
 }
 
-export function createCopyTool(copiesDir: string): CustomTool[] {
+export function createCopyTool(copiesDir: string, deps: CopyToolDeps): CustomTool[] {
   return [
     {
       name: "save_copy",
-      description: "保存一篇结构化文案(标题+正文+卖点)到文案库。每篇调用一次;多版本就多次调用。",
+      description:
+        "保存一篇结构化文案到文案库。每篇调用一次;参数须符合所选形态的契约(select_form 返回的约束):字数、卖点条数、额外字段(shots/tags)、禁用词、参数最低体现项数都会校验。",
       parameters: Type.Object({
         sku: Type.String({ description: "商品 SKU" }),
         scenario_id: Type.String({ description: "本次选定的场景 id(select_scenario 的结果)" }),
+        form_id: Type.String({ description: "本次选定的形态 id(select_form 的结果)" }),
         title: Type.String({ description: "文案标题" }),
         body: Type.String({ description: "文案正文" }),
-        bullets: Type.Array(Type.String(), { description: "卖点列表,每条一项" }),
+        bullets: Type.Array(Type.String(), { description: "卖点列表,每条一项;无卖点形态传空数组" }),
+        shots: Type.Optional(Type.Array(Type.String(), { description: "分镜列表(抖音脚本等形态必填),每镜一条" })),
+        tags: Type.Optional(Type.Array(Type.String(), { description: "话题标签(小红书笔记等形态必填),含 # 号" })),
       }),
       async execute(args) {
         const sku = String(args.sku ?? "");
         const scenarioId = String(args.scenario_id ?? "");
+        const formId = String(args.form_id ?? "");
         const title = String(args.title ?? "");
         const body = String(args.body ?? "");
-        if (!title.trim() || !body.trim()) {
-          return `❌ 保存失败:标题与正文不能为空,请补全后再存档。`;
+        const bullets = Array.isArray(args.bullets) ? args.bullets.map(String) : [];
+        const shots = Array.isArray(args.shots) ? args.shots.map(String) : undefined;
+        const tags = Array.isArray(args.tags) ? args.tags.map(String) : undefined;
+
+        const fail = (msg: string) => `❌ 保存失败:${msg}(修正后重新调用 save_copy)`;
+
+        // 1) 标题/正文非空
+        if (!title.trim() || !body.trim()) return fail("标题与正文不能为空");
+
+        // 2) 形态封闭枚举
+        const card = deps.forms.getFormCard(formId);
+        if (!card) return fail(`未知形态「${formId}」。合法形态:${deps.forms.formIds.join("、")}`);
+
+        // 3) 字数区间(按 Unicode 码点计数)
+        const len = Array.from(body.trim()).length;
+        const { body_min: bodyMin, body_max: bodyMax } = card.length ?? {};
+        if (bodyMin !== undefined && len < bodyMin) return fail(`正文字数不足:${len} < 最少 ${bodyMin} 字`);
+        if (bodyMax !== undefined && len > bodyMax) return fail(`正文字数超长:${len} > 最多 ${bodyMax} 字`);
+
+        // 4) bullets 数量区间 + 条目非空白
+        const br = card.output.bullets;
+        if (br && (bullets.length < br.min || bullets.length > br.max)) {
+          return fail(
+            br.min === 0 && br.max === 0
+              ? `形态「${formId}」不需要卖点列表,请传空数组`
+              : `卖点列表需 ${br.min}-${br.max} 条,当前 ${bullets.length}`,
+          );
         }
+        if (bullets.some((b) => !b.trim())) return fail("卖点列表存在空白条目");
+
+        // 5) extras 必填 + tags 数量区间 + 条目非空白
+        for (const extra of card.output.extras ?? []) {
+          if (extra === "shots" && (!shots || shots.length === 0)) return fail(`缺少必填额外字段 shots(分镜列表)`);
+          if (extra === "tags" && (!tags || tags.length === 0)) return fail(`缺少必填额外字段 tags(话题标签)`);
+        }
+        const tr = card.output.tags;
+        if (tr && (!tags || tags.length < tr.min || tags.length > tr.max)) {
+          return fail(`tags 数量需 ${tr.min}-${tr.max} 个,当前 ${tags?.length ?? 0}`);
+        }
+        if (shots?.some((s) => !s.trim())) return fail("分镜列表存在空白条目");
+        if (tags?.some((t) => !t.trim())) return fail("标签列表存在空白条目");
+
+        // 6) 合规预检:品类卡 + 形态卡禁用词,逐字段高亮(与覆盖率同一套规范化,变体改写不绕过)
+        const product = deps.catalog.findBySku(sku);
+        // 数组字段用 "|" 连接:条目间不会拼出跨条目的误报/漏报串
+        const fields: Array<[string, string]> = [
+          ["标题", title],
+          ["正文", body],
+          ["卖点", bullets.join("|")],
+        ];
+        if (shots) fields.push(["分镜", shots.join("|")]);
+        if (tags) fields.push(["标签", tags.join("|")]);
+        const banned = [
+          ...(product ? (deps.styles.getCategoryCard(product.category)?.vocabulary?.avoid ?? []) : []),
+          ...(card.vocabulary?.avoid ?? []),
+        ];
+        const violations: string[] = [];
+        for (const word of banned) {
+          const w = normalize(word);
+          if (!w) continue;
+          for (const [fieldName, content] of fields) {
+            if (normalize(content).includes(w)) violations.push(`「${word}」出现在${fieldName}`);
+          }
+        }
+        if (violations.length > 0) return fail(`命中禁用词:${violations.join(";")}`);
+
+        // 7) 关键参数最低体现项数(覆盖率本身是软指标,只记录不拦截)
+        const allText = [title, body, bullets.join(" "), shots?.join(" ") ?? "", tags?.join(" ") ?? ""].join("\n");
+        let coverage: CoverageResult | undefined;
+        if (product) {
+          coverage = computeCoverage(product, allText);
+          const minParams = card.output.min_params ?? 0;
+          const covered = coverage.params.filter((p) => p.hit).length;
+          if (covered < minParams) {
+            return fail(
+              `关键参数体现不足:${covered}/${product.params.length} 项命中,形态要求至少 ${minParams} 项(参数值需原文出现,如 9-14kg、2mm)`,
+            );
+          }
+        }
+
         try {
           mkdirSync(copiesDir, { recursive: true });
-          const prefix = `${todayStamp()}-${sanitizeFilename(sku)}-${sanitizeFilename(scenarioId)}`;
+          const prefix = `${todayStamp()}-${sanitizeFilename(sku)}-${sanitizeFilename(formId)}-${sanitizeFilename(scenarioId)}`;
           const n = nextIndex(copiesDir, prefix);
           const file = join(copiesDir, `${prefix}__${n}.json`);
-          const record = {
+          const record: CopyRecord = {
             sku,
             scenarioId,
+            formId,
             title,
             body,
-            bullets: Array.isArray(args.bullets) ? args.bullets.map(String) : [],
+            bullets,
             savedAt: new Date().toISOString(),
           };
+          const extras: Record<string, string[]> = {};
+          if (shots) extras.shots = shots;
+          if (tags) extras.tags = tags;
+          if (Object.keys(extras).length > 0) record.extras = extras;
+          if (coverage) {
+            record.coverage = coverage;
+          } else {
+            record.coverageSkipped = "SKU 不在目录,跳过覆盖率与品类禁用词检查";
+          }
           writeFileSync(file, JSON.stringify(record, null, 2), "utf8");
-          return `✅ 已保存文案:${file}`;
+          const sp = coverage
+            ? `卖点覆盖 ${coverage.sellingPoints.filter((s) => s.hit).length}/${coverage.sellingPoints.length}`
+            : "SKU 不在目录,跳过覆盖率与品类禁用词检查";
+          const pp = coverage ? `,参数覆盖 ${coverage.params.filter((p) => p.hit).length}/${coverage.params.length}` : "";
+          return `✅ 已保存文案:${file}(${sp}${pp})`;
         } catch (err) {
           return `❌ 保存失败:${err instanceof Error ? err.message : String(err)}(文案在对话中仍可见,请告知运营手工留存)`;
         }
