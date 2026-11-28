@@ -100,7 +100,8 @@ const TOOL_RULES: Array<{
   build: (text: string, msgs?: readonly Message[]) => Decision;
 }> = [
   {
-    re: /(文案|写一篇|详情页|种草|推文)/i,
+    // 关键词与 FORM_RULES 对齐:让"写个抖音脚本/小红书笔记/直播话术/淘宝标题"也能进入文案链路
+    re: /(文案|写一篇|详情页|种草|推文|脚本|短视频|抖音|小红书|笔记|直播|话术|标题)/i,
     build: (text, msgs) => {
       // SKU 兜底顺序:本次文本命中 → 刚查过的商品(历史 get_product 调用) → 首次演示默认
       const sku = (
@@ -184,6 +185,130 @@ function pickScenario(text: string): { id: string; why: string } {
   return { id: "everyday", why: "未识别到促销信号，按日常销售处理" };
 }
 
+/** mock 的形态识别规则(演示用;真实模式由模型经 select_form 判断)。具体形态优先于"标题"这类泛词 */
+const FORM_RULES: Array<{ re: RegExp; id: string }> = [
+  { re: /(脚本|短视频|抖音)/i, id: "douyin_script" },
+  { re: /(标题|SEO)/i, id: "taobao_title" },
+  { re: /(笔记|小红书|种草)/i, id: "xhs_note" },
+  { re: /(直播|话术)/i, id: "live_script" },
+  { re: /(详情页|详情)/i, id: "taobao_detail" },
+];
+
+function pickForm(text: string): string {
+  for (const r of FORM_RULES) if (r.re.test(text)) return r.id;
+  return "taobao_detail";
+}
+
+/** 从历史消息取某工具最近一次结果的文本(跨步取品类,驱动 get_hits) */
+function findToolResultText(messages: readonly Message[], name: string): string {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m.role === "toolResult" && m.toolName === name) return messageText(m);
+  }
+  return "";
+}
+
+/** 把正文补足到 min 字(演示数据满足形态卡字数下限) */
+function padBody(base: string, min: number): string {
+  let out = base;
+  while (Array.from(out).length < min) out += base;
+  return out;
+}
+
+/** 从 get_product 结果解析出的演示事实(事实唯一来源,避免把某个 SKU 的事实写死给别的商品) */
+interface DemoFacts {
+  name: string;
+  /** 参数句,如 "材质 热风无纺布,适用体重 9-14kg,厚度 2mm。" */
+  paramsSentence: string;
+  /** 每个参数一项("键 值"),既可补卖点数量,也天然满足 min_params 的原文体现 */
+  paramBullets: string[];
+  sellingPoints: string[];
+}
+
+function parseProductFacts(productText: string): DemoFacts {
+  const name = productText.match(/名称[:：](.+)/)?.[1]?.trim() ?? "";
+  const paramsLine = productText.match(/- 参数[:：](.+)/)?.[1]?.trim() ?? "";
+  const paramBullets = paramsLine
+    .split(";")
+    .map((kv) => kv.trim())
+    .filter(Boolean)
+    .map((kv) => {
+      const i = kv.indexOf("=");
+      return i === -1 ? kv : `${kv.slice(0, i)} ${kv.slice(i + 1)}`;
+    });
+  const sellingPoints = (productText.match(/一级卖点[^:：\n]*[:：](.+)/)?.[1] ?? "")
+    .split("/")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return {
+    name,
+    paramsSentence: paramBullets.length > 0 ? `${paramBullets.join(",")}。` : "",
+    paramBullets,
+    sellingPoints,
+  };
+}
+
+/** 卖点不足形态卡下限时用参数项补位(参数项同时贡献 min_params 体现) */
+function pickBullets(facts: DemoFacts, min: number, max: number): string[] {
+  const out = facts.sellingPoints.length > 0 ? [...facts.sellingPoints] : ["核心卖点", "参数背书", "场景号召"];
+  for (const p of facts.paramBullets) {
+    if (out.length >= min) break;
+    if (!out.includes(p)) out.push(p);
+  }
+  while (out.length < min) out.push(`场景化行动号召 ${out.length + 1}`);
+  return out.slice(0, max);
+}
+
+/** 各形态的演示成稿(满足形态卡契约:字数/卖点数/extras/参数体现);事实全部来自该商品自己的 get_product 结果 */
+function demoFormCopy(formId: string, sku: string, scenarioId: string, facts: DemoFacts): Record<string, unknown> {
+  const title = `【Mock 演示】${sku} · ${scenarioId} 场景`;
+  const pointsText = facts.sellingPoints.length > 0 ? `${facts.sellingPoints.join("，")}。` : "";
+  const base = `这是 ${sku} 在 ${scenarioId} 场景下的演示正文。${pointsText}${facts.paramsSentence}`;
+  switch (formId) {
+    case "taobao_title": {
+      // 标题 = 商品名 + 尽量多的参数词,总长压在形态卡 30 码点内(min_params 1 由参数词满足)
+      let t = facts.name || sku;
+      for (const p of facts.paramBullets) {
+        const next = `${t} ${p}`;
+        if (Array.from(next).length > 30) continue;
+        t = next;
+      }
+      const clipped = Array.from(t).slice(0, 30).join("");
+      return { title: clipped, body: clipped, bullets: [] };
+    }
+    case "douyin_script":
+      return {
+        title,
+        body: `${base}口播节奏:3 秒钩子、10 秒演示、18 秒参数与号召。`,
+        bullets: pickBullets(facts, 3, 6),
+        shots: [
+          "镜1(0-3s):痛点开场,引出要解决的问题。",
+          `镜2(3-10s):演示效果——${facts.sellingPoints[0] ?? "核心卖点直观可见"}。`,
+          `镜3(10-18s):${facts.paramsSentence}行动号召:今晚就换。`,
+        ],
+      };
+    case "xhs_note":
+      return {
+        title: "用了三周的真实感受",
+        body: padBody(base, 120),
+        bullets: pickBullets(facts, 2, 5),
+        tags: ["#好物分享", "#真实体验", "#购物笔记"],
+      };
+    case "live_script":
+      return {
+        title,
+        body: `${base}刚进来的宝宝扣个1,今晚工厂价,3、2、1 上链接!`,
+        bullets: pickBullets(facts, 4, 8),
+      };
+    default:
+      return {
+        title,
+        body: padBody(base, 320),
+        bullets: pickBullets(facts, 3, 8),
+      };
+  }
+}
+
 /** 从历史消息找某工具最近一次调用的参数（跨步取 SKU/场景，不依赖块类型字面量） */
 function findToolCallArgs(messages: readonly Message[], name: string): ToolCall["arguments"] | undefined {
   for (let i = messages.length - 1; i >= 0; i--) {
@@ -194,15 +319,6 @@ function findToolCallArgs(messages: readonly Message[], name: string): ToolCall[
     }
   }
   return undefined;
-}
-
-/** mock 占位成稿（真实模式下由模型依据商品参数+风格卡生成） */
-function demoCopy(sku: string, scenarioId: string): { title: string; body: string; bullets: string[] } {
-  return {
-    title: `【Mock 演示】${sku} · ${scenarioId} 场景文案`,
-    body: `这是 ${sku} 在 ${scenarioId} 场景下的演示正文。真实模型模式下，这里会依据商品参数、品类风格卡与场景策略卡生成完整内容。`,
-    bullets: ["卖点一：来自商品 sellingPoints", "卖点二：参数背书", "卖点三：场景化行动号召"],
-  };
 }
 
 function classify(text: string, msgs?: readonly Message[]): Decision {
@@ -224,7 +340,7 @@ const CANNED: Array<{ re: RegExp; reply: string }> = [
   {
     re: /(你好|hi\b|hello\b|在吗)/i,
     reply:
-      "你好，我是电商文案助手 👋\n目前接的是本地 Mock 模型。试着说「给 SKU-1001 写一篇月底促销文案」，看我把 查商品→选场景→存文案 全链路走一遍。",
+      "你好，我是电商文案助手 👋\n目前接的是本地 Mock 模型。试着说「给 SKU-1001 写一篇月底促销文案」，看我把 查商品→选场景→选形态→检索范文→存文案 全链路走一遍。",
   },
   {
     re: /(你是谁|介绍|什么|who are you)/i,
@@ -234,7 +350,7 @@ const CANNED: Array<{ re: RegExp; reply: string }> = [
   {
     re: /(工具|tools?|能力)/i,
     reply:
-      "我挂了这些工具：select_scenario / get_product / list_products / save_copy，以及内置的 read / ls / bash / grep / find。\n说「给 SKU-1001 写一篇月底促销文案」我会真的调用它们。",
+      "我挂了这些工具：select_scenario / select_form / get_product / get_hits / save_copy / list_products，以及内置的 read / ls / bash / grep / find。\n说「给 SKU-1001 写一篇月底促销文案」我会真的调用它们。",
   },
 ];
 
@@ -284,35 +400,42 @@ function createSmartResponder(handle: () => MockModelHandle): FauxResponseFactor
         ]);
       }
       if (last.toolName === "select_scenario") {
+        const formId = pickForm(lastUserText(msgs));
+        return fauxAssistantMessage([
+          { type: "text" as const, text: `场景已确认，接下来选定内容形态（${formId}）。\n` } satisfies TextContent,
+          fauxToolCall("select_form", { form_id: formId, rationale: `用户任务指向 ${formId} 形态` }) as ToolCall,
+        ]);
+      }
+      if (last.toolName === "select_form") {
+        const formId = String(findToolCallArgs(msgs, "select_form")?.form_id ?? "taobao_detail");
+        const productText = findToolResultText(msgs, "get_product");
+        const category = productText.match(/品类[:：](\S+)/)?.[1] ?? "";
+        return fauxAssistantMessage([
+          { type: "text" as const, text: `形态已确认，检索「${category}」的爆款范文作参考。\n` } satisfies TextContent,
+          fauxToolCall("get_hits", { form_id: formId, category }) as ToolCall,
+        ]);
+      }
+      if (last.toolName === "get_hits") {
         const sku = String(findToolCallArgs(msgs, "get_product")?.sku ?? "SKU-1001");
         const scenarioId = String(findToolCallArgs(msgs, "select_scenario")?.scenario_id ?? "everyday");
-        const copy = demoCopy(sku, scenarioId);
+        const formId = String(findToolCallArgs(msgs, "select_form")?.form_id ?? "taobao_detail");
+        const facts = parseProductFacts(findToolResultText(msgs, "get_product"));
+        const copy = demoFormCopy(formId, sku, scenarioId, facts);
+        const intro = messageText(last).includes("❌") ? "范文库暂无参考，直接成稿" : "范文已拿到（只学结构）";
         return fauxAssistantMessage([
           {
             type: "text" as const,
-            text: [
-              `场景与商品都已就绪，这是我为 ${sku} 准备的文案：`,
-              "",
-              `# ${copy.title}`,
-              "",
-              copy.body,
-              "",
-              "卖点：",
-              ...copy.bullets.map((b) => `- ${b}`),
-              "",
-              "现在保存到文案库。",
-            ].join("\n"),
+            text: [`${intro}，这是我为 ${sku} 准备的 ${formId} 文案：`, "", `# ${copy.title}`, "", String(copy.body), "", "现在保存到文案库。"].join("\n"),
           } satisfies TextContent,
-          fauxToolCall("save_copy", {
-            sku,
-            scenario_id: scenarioId,
-            title: copy.title,
-            body: copy.body,
-            bullets: copy.bullets,
-          }) as ToolCall,
+          fauxToolCall("save_copy", { sku, scenario_id: scenarioId, form_id: formId, ...copy }) as ToolCall,
         ]);
       }
       if (last.toolName === "save_copy") {
+        const resultText = messageText(last);
+        if (resultText.includes("❌")) {
+          // 校验链拒绝:诚实上报错误,不说"已存档"(对齐批量模式"跳过当前篇并上报"语义)
+          return fauxAssistantMessage(["本篇未能存档，需要修正后重试：", "", resultText.slice(0, 600)].join("\n"));
+        }
         return fauxAssistantMessage("✅ 文案已存档，任务完成。存档路径见上一步工具结果。");
       }
       return fauxAssistantMessage(summarizeToolResults(msgs));
