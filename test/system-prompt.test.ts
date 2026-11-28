@@ -3,9 +3,11 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { loadStyleEngine } from "../src/agents/style-engine.js";
 import { buildAgentSystemPrompt, buildDateContext } from "../src/agents/system-prompt.js";
+import { loadFormEngine } from "../src/agents/form-engine.js";
 import { defaultConfig } from "../src/config.js";
 
 const styles = loadStyleEngine(join(import.meta.dirname, "fixtures", "styles.yaml"));
+const forms = loadFormEngine(join(import.meta.dirname, "..", "data", "forms.yaml"));
 
 test("prompt 含文案师角色、场景表、硬规则与产出契约", () => {
   const prompt = buildAgentSystemPrompt({
@@ -16,6 +18,7 @@ test("prompt 含文案师角色、场景表、硬规则与产出契约", () => {
     toolNames: ["select_scenario", "get_product", "save_copy"],
     modelLabel: "faux/mock-1",
     styles,
+    forms,
   });
   assert.ok(prompt.includes("电商文案"), "角色");
   assert.ok(prompt.includes("事实完整性") && prompt.includes("绝不编造"), "硬规则1");
@@ -47,7 +50,45 @@ test("extraInstructions 非空时渲染 Additional instructions 段落", () => {
     toolNames: ["select_scenario"],
     modelLabel: "faux/mock-1",
     styles,
+    forms,
   });
   assert.ok(prompt.includes("## Additional instructions"));
   assert.ok(prompt.includes("所有文案末尾附一句提问引导互动"));
+});
+
+function buildWith(overrides: Partial<Parameters<typeof buildAgentSystemPrompt>[0]> = {}) {
+  return buildAgentSystemPrompt({
+    cfg: defaultConfig("D:/demo"),
+    channelType: "demo",
+    conversationId: "c1",
+    sessionKey: "main:demo:c1",
+    toolNames: ["select_scenario", "select_form", "get_product", "get_hits", "save_copy"],
+    modelLabel: "faux/mock-1",
+    styles,
+    forms,
+    ...overrides,
+  });
+}
+
+test("prompt 含形态表、爆款硬规则与产出契约", () => {
+  const p = buildWith();
+  assert.ok(p.includes("内容形态"), "形态表标题");
+  assert.ok(p.includes("taobao_detail") && p.includes("淘宝详情页"), "形态表行");
+  forms.formIds.forEach((id) => assert.ok(p.includes(id), `形态表应含 ${id}`));
+  assert.ok(p.includes("select_form"), "流程含 select_form");
+  assert.ok(p.includes("get_hits 需在 select_form 与 get_product 之后"), "流程顺序说明");
+  assert.ok(p.includes("禁止搬运"), "爆款硬规则");
+  assert.ok(
+    p.includes("品类风格卡与形态卡的 vocabulary.avoid"),
+    "规则4覆盖形态卡禁用词",
+  );
+  assert.ok(p.includes("form_id"), "产出契约含 form_id");
+});
+
+test("batchMode:注入批量规则段;默认缺失", () => {
+  assert.ok(!buildWith().includes("批量模式"));
+  const p = buildWith({ batchMode: true });
+  assert.ok(p.includes("批量模式"));
+  assert.ok(p.includes("跳过当前篇") && p.includes("不等待运营回复"));
+  assert.ok(p.includes("优先于硬规则 2") && p.includes("绝不编造"), "批量段优先级声明");
 });

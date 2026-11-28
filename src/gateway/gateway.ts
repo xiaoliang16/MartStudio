@@ -220,6 +220,8 @@ export class Gateway {
       toolNames,
       modelLabel: this.modelLabel,
       styles: this.styles,
+      // TODO(task9): forms 将改为构造器持有
+      forms: loadFormEngine(join(this.cfg.dataDir, "forms.yaml")),
     });
 
     this.stats.runs++;
