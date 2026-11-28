@@ -22,6 +22,9 @@ coverage/
 .DS_Store
 Thumbs.db
 
+# Local docs (not for git)
+docs/
+
 # Editors
 .idea/
 .vscode/
