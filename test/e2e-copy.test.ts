@@ -40,6 +40,8 @@ test("e2e:月底促销文案全链路 + 无风格卡显式上报", async (t) => 
   assert.ok(statuses.includes("get_product"), "应调用 get_product");
   assert.ok(statuses.includes("select_scenario"), "应调用 select_scenario");
   assert.ok(statuses.includes("save_copy"), "应调用 save_copy");
+  assert.ok(statuses.includes("select_form"), "应调用 select_form");
+  assert.ok(statuses.includes("get_hits"), "应调用 get_hits");
   assert.ok(channel.blocks().join("\n").includes("【Mock 演示】"), "对话中应展示成稿");
 
   const files = readdirSync(cfg.copiesDir);
@@ -48,11 +50,17 @@ test("e2e:月底促销文案全链路 + 无风格卡显式上报", async (t) => 
   assert.equal(record.sku, "SKU-1001");
   assert.equal(record.scenarioId, "month_end_promo");
   assert.ok(record.bullets.length >= 1);
+  assert.equal(record.formId, "taobao_detail");
+  assert.ok(record.coverage, "存档应含覆盖率");
 
   // 场景选择审计:id + rationale
   assert.equal(gateway.scenarioSelections.length, 1);
   assert.equal(gateway.scenarioSelections[0].scenarioId, "month_end_promo");
   assert.ok(gateway.scenarioSelections[0].rationale.length > 0);
+  // 形态选择审计:id + rationale
+  assert.equal(gateway.formSelections.length, 1);
+  assert.equal(gateway.formSelections[0].formId, "taobao_detail");
+  assert.ok(gateway.formSelections[0].rationale.length > 0);
 
   // ---- 显式上报链路:无风格卡商品,停下询问,不落盘 ----
   channel.clear();

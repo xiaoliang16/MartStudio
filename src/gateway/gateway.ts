@@ -23,9 +23,14 @@ import { toToolDefinitions } from "../agents/tool-adapter.js";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { loadCatalog } from "../agents/catalog.js";
 import { loadFormEngine } from "../agents/form-engine.js";
+import type { FormEngine } from "../agents/form-engine.js";
+import { loadHitStore } from "../agents/hits.js";
+import type { HitStore } from "../agents/hits.js";
 import { createCatalogTools } from "../agents/catalog-tools.js";
 import { createCopyTool } from "../agents/copy-tools.js";
 import { createScenarioTool } from "../agents/scenario-tools.js";
+import { createFormTools } from "../agents/form-tools.js";
+import { createHitTools } from "../agents/hit-tools.js";
 import type { CustomTool } from "../agents/tools.js";
 import type { MiniOpenClawConfig } from "../config.js";
 import { createLogger } from "../utils/logger.js";
@@ -49,11 +54,17 @@ export class Gateway {
   private readonly modelLabel: string;
   /** 风格引擎(构造即加载 styles.yaml——数据坏则启动失败,fail-fast) */
   private readonly styles: StyleEngine;
+  /** 形态引擎(构造即加载 forms.yaml,fail-fast) */
+  private readonly forms: FormEngine;
+  /** 爆款范文库(空目录为合法空库) */
+  private readonly hits: HitStore;
   /** 业务工具(start 时装配) */
   private businessTools: CustomTool[] = [];
   private businessToolDefs: ToolDefinition[] = [];
   /** 每次场景选择的审计记录(rationale 日志的数据源,eval 回归读取)。进程级累计,无上限 */
   readonly scenarioSelections: Array<{ scenarioId: string; rationale: string; at: string }> = [];
+  /** 每次形态选择的审计记录(进程级累计,无上限) */
+  readonly formSelections: Array<{ formId: string; rationale: string; at: string }> = [];
 
   /** 统计信息，供 /status 使用 */
   readonly stats = { messagesIn: 0, runs: 0, runsFailed: 0, toolCalls: 0 };
@@ -63,6 +74,8 @@ export class Gateway {
     this.modelLayer = options.modelLayer;
     this.modelLabel = options.modelLabel;
     this.styles = loadStyleEngine(join(this.cfg.dataDir, "styles.yaml"));
+    this.forms = loadFormEngine(join(this.cfg.dataDir, "forms.yaml"));
+    this.hits = loadHitStore(join(this.cfg.dataDir, "hits"));
   }
 
   registerChannel(channel: Channel): void {
@@ -78,12 +91,12 @@ export class Gateway {
         this.scenarioSelections.push({ scenarioId, rationale, at: new Date().toISOString() });
         log.info(`场景选择：${scenarioId}（理由：${rationale}）`);
       }),
-      ...createCopyTool(this.cfg.copiesDir, {
-        styles: this.styles,
-        // TODO(task9): forms 引擎将在构造器持有
-        forms: loadFormEngine(join(this.cfg.dataDir, "forms.yaml")),
-        catalog,
+      ...createFormTools(this.forms, (formId, rationale) => {
+        this.formSelections.push({ formId, rationale, at: new Date().toISOString() });
+        log.info(`形态选择：${formId}（理由：${rationale}）`);
       }),
+      ...createHitTools(this.hits),
+      ...createCopyTool(this.cfg.copiesDir, { styles: this.styles, forms: this.forms, catalog }),
     ];
     this.businessToolDefs = toToolDefinitions(this.businessTools);
     if (!this.cfg.enableCustomTools) {
@@ -220,8 +233,7 @@ export class Gateway {
       toolNames,
       modelLabel: this.modelLabel,
       styles: this.styles,
-      // TODO(task9): forms 将改为构造器持有
-      forms: loadFormEngine(join(this.cfg.dataDir, "forms.yaml")),
+      forms: this.forms,
     });
 
     this.stats.runs++;
