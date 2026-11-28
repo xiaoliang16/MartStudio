@@ -9,15 +9,7 @@ import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Type } from "typebox";
 import type { CustomTool } from "./tools.js";
-
-function sanitize(s: string): string {
-  return s.replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "x";
-}
-
-function today(): string {
-  const d = new Date();
-  return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}`;
-}
+import { sanitizeFilename, todayStamp } from "../utils/naming.js";
 
 /** 同一"日期+SKU+场景"前缀下的下一个序号,避免覆盖历史文案 */
 function nextIndex(dir: string, prefix: string): number {
@@ -56,7 +48,7 @@ export function createCopyTool(copiesDir: string): CustomTool[] {
         }
         try {
           mkdirSync(copiesDir, { recursive: true });
-          const prefix = `${today()}-${sanitize(sku)}-${sanitize(scenarioId)}`;
+          const prefix = `${todayStamp()}-${sanitizeFilename(sku)}-${sanitizeFilename(scenarioId)}`;
           const n = nextIndex(copiesDir, prefix);
           const file = join(copiesDir, `${prefix}__${n}.json`);
           const record = {
