@@ -36,6 +36,8 @@ import type { MiniOpenClawConfig } from "../config.js";
 import { createLogger } from "../utils/logger.js";
 import { RunQueue } from "./run-queue.js";
 import { resolveSessionKey } from "./session-key.js";
+import { buildBatchPrompt } from "./batch.js";
+import type { BatchUnit } from "./batch.js";
 
 const log = createLogger("gateway");
 
@@ -287,6 +289,69 @@ export class Gateway {
       return;
     }
     log.debug(`运行 ${runId.slice(0, 8)} 完成，耗时 ${result.elapsedMs}ms`);
+  }
+
+  /** 批量模式:headless 执行一个单元(无渠道回传,日志输出;经 RunQueue 保持同 SKU 串行) */
+  async runBatchUnit(unit: BatchUnit, batchId: string): Promise<{ ok: boolean; error?: string }> {
+    const sessionKey = `batch:${batchId}:${unit.sku}`;
+    return this.queue.enqueue(sessionKey, async () => {
+      const runId = randomUUID();
+      const session = openSession(this.cfg, sessionKey);
+
+      const customTools = this.cfg.enableCustomTools ? this.businessToolDefs : [];
+      const toolNames = [...this.cfg.builtInTools, ...customTools.map((t) => t.name)];
+
+      const systemPrompt = buildAgentSystemPrompt({
+        cfg: this.cfg,
+        channelType: "batch",
+        conversationId: batchId,
+        sessionKey,
+        toolNames,
+        modelLabel: this.modelLabel,
+        styles: this.styles,
+        forms: this.forms,
+        batchMode: true,
+      });
+
+      const prompt = buildBatchPrompt(unit, this.forms, this.styles);
+      this.stats.runs++;
+      log.info(`批量运行 ${runId.slice(0, 8)} → key=${sessionKey} prompt="${truncate(prompt, 40)}"`);
+
+      const result = await runEmbeddedPiAgent({
+        runId,
+        sessionId: session.id,
+        sessionKey,
+        sessionFile: session.file,
+        workspaceDir: this.cfg.workspaceDir,
+        agentDir: this.cfg.agentDir,
+        prompt,
+        systemPrompt,
+        model: this.modelLayer.model,
+        thinkingLevel: this.cfg.model.thinkingLevel,
+        modelRuntime: this.modelLayer.modelRuntime,
+        activeToolNames: toolNames,
+        customTools,
+        sessionManager: session.manager,
+        streamingMode: "block",
+        onPartialReply: () => {},
+        onBlockReply: () => {},
+        onToolResult: (event) => {
+          if (event.phase === "start") {
+            this.stats.toolCalls++;
+            log.info(`[batch ${batchId}] 🔧 调用工具 ${event.toolName}`);
+          }
+        },
+        onAgentEnd: () => {},
+      });
+
+      if (!result.ok) {
+        this.stats.runsFailed++;
+        log.error(`批量单元失败 ${unit.sku}/${unit.formId} v${unit.version}:${result.error}`);
+        return { ok: false, error: result.error };
+      }
+      log.debug(`批量单元 ${runId.slice(0, 8)} 完成，耗时 ${result.elapsedMs}ms`);
+      return { ok: true };
+    });
   }
 
   private channelFor(channelId: string): Channel {

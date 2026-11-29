@@ -1,0 +1,10 @@
+# 批量任务清单(运营维护):批次场景 + 形态集合 + SKU 列表
+# 运行:npm run batch -- tasks/mega-sale-1111.yaml [--force]
+name: 双11主推品内容批量
+scenario: mega_sale
+forms: [taobao_detail, xhs_note]
+versions: 1
+items:
+  - sku: SKU-1001
+  - sku: SKU-1002
+  - sku: SKU-1003

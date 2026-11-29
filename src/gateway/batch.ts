@@ -153,15 +153,15 @@ export function findCopyRecord(
 
 const LOW_COVERAGE_THRESHOLD = 2 / 3;
 
-/** 渲染 markdown 汇总报告:总览 / 明细 / 需人工确认清单 */
-export function renderBatchReport(results: BatchUnitResult[]): string {
+/** 渲染 markdown 汇总报告:总览 / 明细 / 需人工确认清单;listName 可选,用于报告标题区分批次 */
+export function renderBatchReport(results: BatchUnitResult[], listName?: string): string {
   const ok = results.filter((r) => r.status === "ok").length;
   const skipped = results.filter((r) => r.status === "skipped").length;
   const failed = results.filter((r) => r.status === "failed").length;
   const lowCoverage = results.filter((r) => r.status === "ok" && (r.coverage?.sellingPointRatio ?? 1) < LOW_COVERAGE_THRESHOLD);
 
   const lines: string[] = [
-    "# 批量任务报告",
+    `# 批量任务报告${listName ? ":" + listName : ""}`,
     "",
     `计划 ${results.length} · 成功 ${ok} · 跳过 ${skipped} · 失败 ${failed}`,
     "",
@@ -193,4 +193,17 @@ export function renderBatchReport(results: BatchUnitResult[]): string {
   }
   lines.push("");
   return lines.join("\n");
+}
+
+/** 从存档记录提取覆盖率摘要(报告表格与人工清单用) */
+export function coverageSummary(
+  record: Record<string, unknown>,
+): { sellingPointRatio: number; sellingPoints: string; params: string } | undefined {
+  const cov = record.coverage as
+    | { sellingPointRatio?: number; sellingPoints?: Array<{ hit: boolean }>; params?: Array<{ hit: boolean }> }
+    | undefined;
+  if (!cov || typeof cov.sellingPointRatio !== "number" || !Array.isArray(cov.sellingPoints)) return undefined;
+  const sp = `${cov.sellingPoints.filter((s) => s.hit).length}/${cov.sellingPoints.length}`;
+  const pp = Array.isArray(cov.params) ? `${cov.params.filter((p) => p.hit).length}/${cov.params.length}` : "-";
+  return { sellingPointRatio: cov.sellingPointRatio, sellingPoints: sp, params: pp };
 }

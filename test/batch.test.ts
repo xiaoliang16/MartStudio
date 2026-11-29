@@ -10,6 +10,7 @@ import {
   hasExistingCopy,
   findCopyRecord,
   renderBatchReport,
+  coverageSummary,
   type BatchUnit,
   type BatchUnitResult,
 } from "../src/gateway/batch.js";
@@ -127,4 +128,13 @@ test("renderBatchReport:总览/明细/人工确认清单(跳过项+低覆盖标�
   assert.ok(md.includes("copies/z\\|1.json"));
   // 需人工确认清单含 failed 项
   assert.ok(md.includes("- [失败] SKU-1001 xhs_note v2:mock 运行超时"));
+});
+
+test("coverageSummary:正常提取与缺失兜底", () => {
+  const s = coverageSummary({
+    coverage: { sellingPointRatio: 0.5, sellingPoints: [{ hit: true }, { hit: false }], params: [{ hit: true }, { hit: false }, { hit: true }] },
+  });
+  assert.deepEqual(s, { sellingPointRatio: 0.5, sellingPoints: "1/2", params: "2/3" });
+  assert.equal(coverageSummary({}), undefined);
+  assert.equal(coverageSummary({ coverageSkipped: "SKU 不在目录" }), undefined);
 });

@@ -1,6 +1,9 @@
 # Dependencies
 node_modules/
 
+# Runtime state (sessions / copies / reports)
+.mini-openclaw/
+
 # Build output
 dist/
 build/

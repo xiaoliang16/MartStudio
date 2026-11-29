@@ -5,6 +5,7 @@
     "dev": "tsx src/index.ts",
     "demo": "tsx scripts/demo.ts",
     "demo:copy": "tsx scripts/demo-copy.ts",
+    "batch": "tsx scripts/batch.ts",
     "eval:scenario": "tsx scripts/scenario-eval.ts",
     "test": "tsx --test \"test/**/*.test.ts\"",
     "typecheck": "tsc --noEmit"
