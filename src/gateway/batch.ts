@@ -152,8 +152,8 @@ export function findCopyRecord(
   }
 }
 
-/** 渲染 markdown 汇总报告:总览 / 明细 / 需人工确认清单;listName 可选,用于报告标题区分批次 */
-export function renderBatchReport(results: BatchUnitResult[], listName?: string): string {
+/** 渲染 markdown 汇总报告:总览 / 明细 / 需人工确认清单;listName 可选用于标题区分批次;pendingCount 可选,>0 时在结尾注入待审队列提示(引导运行 npm run review) */
+export function renderBatchReport(results: BatchUnitResult[], listName?: string, pendingCount?: number): string {
   const ok = results.filter((r) => r.status === "ok").length;
   const skipped = results.filter((r) => r.status === "skipped").length;
   const failed = results.filter((r) => r.status === "failed").length;
@@ -189,6 +189,9 @@ export function renderBatchReport(results: BatchUnitResult[], listName?: string)
   }
   if (needHuman.length > 0) {
     lines.push("", "## 需人工确认清单", "", ...needHuman);
+  }
+  if (pendingCount !== undefined && pendingCount > 0) {
+    lines.push("", `> 生成完毕后:待审队列现有 ${pendingCount} 篇,运行 npm run review 开始审核。`);
   }
   lines.push("");
   return lines.join("\n");

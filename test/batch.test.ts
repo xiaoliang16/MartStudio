@@ -138,3 +138,13 @@ test("coverageSummary:正常提取与缺失兜底", () => {
   assert.equal(coverageSummary({}), undefined);
   assert.equal(coverageSummary({ coverageSkipped: "SKU 不在目录" }), undefined);
 });
+
+test("renderBatchReport:pendingCount 注入待审提示行;缺省或 0 不出现", () => {
+  const unit = { sku: "SKU-1001", formId: "taobao_detail", scenarioId: "mega_sale", version: 1 };
+  const results = [{ unit, status: "ok" as const, detail: "", file: "a.json" }];
+  const withCount = renderBatchReport(results, "测试批次", 3);
+  assert.ok(withCount.includes("待审队列现有 3 篇"), withCount);
+  assert.ok(withCount.includes("npm run review"), withCount);
+  assert.ok(!renderBatchReport(results, "测试批次").includes("待审队列现有"), "缺省不提示");
+  assert.ok(!renderBatchReport(results, "测试批次", 0).includes("待审队列现有"), "0 篇不提示");
+});

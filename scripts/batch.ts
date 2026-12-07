@@ -14,6 +14,7 @@ import { createModelLayer } from "../src/agents/model.js";
 import { loadFormEngine } from "../src/agents/form-engine.js";
 import { loadStyleEngine } from "../src/agents/style-engine.js";
 import { loadConfig } from "../src/config.js";
+import { listQueue } from "../src/agents/review-store.js";
 import { Gateway } from "../src/gateway/gateway.js";
 import { sanitizeFilename, todayStamp } from "../src/utils/naming.js";
 import {
@@ -82,10 +83,11 @@ async function main(): Promise<void> {
   const reportDir = join(cfg.copiesDir, "reports");
   mkdirSync(reportDir, { recursive: true });
   const reportFile = join(reportDir, `batch-${batchId}.md`);
-  writeFileSync(reportFile, renderBatchReport(results, list.name), "utf8");
+  const pending = listQueue(cfg.copiesDir).length;
+  writeFileSync(reportFile, renderBatchReport(results, list.name, pending), "utf8");
 
   const ok = results.filter((x) => x.status === "ok").length;
-  console.log(`\n完成:${ok}/${results.length} 成功。汇总报告:${reportFile}`);
+  console.log(`\n完成:${ok}/${results.length} 成功。待审队列现有 ${pending} 篇,运行 npm run review 开始审核。汇总报告:${reportFile}`);
   await gateway.stop();
   // 有失败单元时以非零码退出,供调度器判断;用 exitCode 而非 exit,确保 stop 与报告已落盘
   if (results.some((x) => x.status === "failed")) process.exitCode = 1;
