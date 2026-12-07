@@ -70,6 +70,7 @@ export function findRevisionResult(copiesDir: string, originalFile: string): Rev
         continue; // 坏文件不阻塞查找
       }
       if (rec?.revisionOf !== originalFile) continue;
+      // savedAt 均由 save_copy 以 new Date().toISOString() 写入(定宽 UTC),字典序比较安全;外部手改档案不保证
       if (!best || (rec.savedAt ?? "") > (best.record.savedAt ?? "")) best = { file: name, record: rec };
     }
     return best;

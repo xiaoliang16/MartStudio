@@ -48,6 +48,11 @@ test("buildRevisePrompt:原稿/批注/口径锁定/修订规则全部注入", ()
   assert.ok(p.includes("不得编造"));
 });
 
+test("buildRevisePrompt:无批注时输出安全停止兜底行", () => {
+  const p = buildRevisePrompt({ file: "a.json", record: rec({ review: { history: [] } }) });
+  assert.ok(p.includes("原稿未记录批注"), p);
+});
+
 test("findRevisionResult:取 savedAt 最新的修订版;排除自身;无结果 undefined;坏 JSON 跳过", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "revise-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
