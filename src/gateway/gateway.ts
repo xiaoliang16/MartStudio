@@ -38,6 +38,8 @@ import { RunQueue } from "./run-queue.js";
 import { resolveSessionKey } from "./session-key.js";
 import { buildBatchPrompt } from "./batch.js";
 import type { BatchUnit } from "./batch.js";
+import { loadCopy } from "../agents/review-store.js";
+import { buildRevisePrompt, checkRevivable } from "./revise.js";
 
 const log = createLogger("gateway");
 
@@ -351,6 +353,77 @@ export class Gateway {
       }
       log.debug(`批量单元 ${runId.slice(0, 8)} 完成，耗时 ${result.elapsedMs}ms`);
       return { ok: true };
+    });
+  }
+
+  /** 修订模式:headless 定向修订一份打回存稿(强制新会话,不背生成期上下文;设计文档 §8.1) */
+  async runReviseUnit(copyFile: string): Promise<{ ok: boolean; error?: string; finalReply?: string }> {
+    const sessionKey = `revise:${copyFile}`;
+    return this.queue.enqueue(sessionKey, async () => {
+      const loaded = loadCopy(this.cfg.copiesDir, copyFile);
+      if ("error" in loaded) return { ok: false, error: loaded.error };
+      const problem = checkRevivable(loaded.record, copyFile);
+      if (problem) return { ok: false, error: problem };
+
+      const runId = randomUUID();
+      const session = newSession(this.cfg, sessionKey);
+
+      const customTools = this.cfg.enableCustomTools ? this.businessToolDefs : [];
+      const toolNames = [...this.cfg.builtInTools, ...customTools.map((t) => t.name)];
+
+      const systemPrompt = buildAgentSystemPrompt({
+        cfg: this.cfg,
+        channelType: "revise",
+        conversationId: copyFile,
+        sessionKey,
+        toolNames,
+        modelLabel: this.modelLabel,
+        styles: this.styles,
+        forms: this.forms,
+        revisionMode: true,
+      });
+
+      const prompt = buildRevisePrompt({ file: copyFile, record: loaded.record });
+      this.stats.runs++;
+      log.info(`修订运行 ${runId.slice(0, 8)} → key=${sessionKey}`);
+
+      const blocks: string[] = [];
+      const result = await runEmbeddedPiAgent({
+        runId,
+        sessionId: session.id,
+        sessionKey,
+        sessionFile: session.file,
+        workspaceDir: this.cfg.workspaceDir,
+        agentDir: this.cfg.agentDir,
+        prompt,
+        systemPrompt,
+        model: this.modelLayer.model,
+        thinkingLevel: this.cfg.model.thinkingLevel,
+        modelRuntime: this.modelLayer.modelRuntime,
+        activeToolNames: toolNames,
+        customTools,
+        sessionManager: session.manager,
+        streamingMode: "block",
+        onPartialReply: () => {},
+        onBlockReply: ({ text }) => {
+          blocks.push(text);
+        },
+        onToolResult: (event) => {
+          if (event.phase === "start") {
+            this.stats.toolCalls++;
+            log.info(`[revise] 🔧 调用工具 ${event.toolName}`);
+          }
+        },
+        onAgentEnd: () => {},
+      });
+
+      if (!result.ok) {
+        this.stats.runsFailed++;
+        log.error(`修订失败 ${copyFile}:${result.error}`);
+        return { ok: false, error: result.error };
+      }
+      log.debug(`修订运行 ${runId.slice(0, 8)} 完成`);
+      return { ok: true, finalReply: blocks.join("\n").trim() || undefined };
     });
   }
 
