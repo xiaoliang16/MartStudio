@@ -43,9 +43,13 @@ async function main(): Promise<void> {
   await gateway.start(); // 不注册渠道:修订走 runReviseUnit,无交互
 
   console.log(`▶ 修订 ${file} ...`);
-  const r = await gateway.runReviseUnit(file);
+  let r: Awaited<ReturnType<typeof gateway.runReviseUnit>>;
+  try {
+    r = await gateway.runReviseUnit(file);
+  } finally {
+    await gateway.stop();
+  }
   const found = r.ok ? findRevisionResult(cfg.copiesDir, file) : undefined;
-  await gateway.stop();
 
   if (r.finalReply) console.log(`\nAgent 回复:\n${r.finalReply}\n`);
   if (!r.ok) {
