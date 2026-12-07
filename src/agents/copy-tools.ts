@@ -41,6 +41,21 @@ export interface CopyRecord {
   coverage?: CoverageResult;
   /** SKU 不在目录时的标记(跳过覆盖率与品类禁用词检查) */
   coverageSkipped?: string;
+  /** 审核状态;一期旧档缺省 = 视同 pending */
+  status?: "pending" | "approved" | "revision_requested";
+  /** 本稿是哪份存档的修订版(存档文件名) */
+  revisionOf?: string;
+  /** 本稿已被哪份修订版取代(存档文件名) */
+  supersededBy?: string;
+  /** 审核轨迹(只追加,不改写) */
+  review?: {
+    history: Array<{
+      action: "approved" | "revision_requested";
+      reviewer?: string;
+      notes?: string;
+      at: string;
+    }>;
+  };
 }
 
 /** 同一"日期+SKU+形态+场景"前缀下的下一个序号,避免覆盖历史文案 */

@@ -8,6 +8,7 @@ import { parse } from "yaml";
 import type { FormEngine } from "../agents/form-engine.js";
 import type { StyleEngine } from "../agents/style-engine.js";
 import { sanitizeFilename } from "../utils/naming.js";
+import { LOW_COVERAGE_THRESHOLD } from "../agents/review-store.js";
 
 export interface BatchTaskItem {
   sku: string;
@@ -150,8 +151,6 @@ export function findCopyRecord(
     return undefined;
   }
 }
-
-const LOW_COVERAGE_THRESHOLD = 2 / 3;
 
 /** 渲染 markdown 汇总报告:总览 / 明细 / 需人工确认清单;listName 可选,用于报告标题区分批次 */
 export function renderBatchReport(results: BatchUnitResult[], listName?: string): string {
