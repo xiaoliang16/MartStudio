@@ -76,6 +76,7 @@ export function listQueue(copiesDir: string, filter?: ReviewFilter): ReviewItem[
     let depth = 1;
     let cur = record;
     const seen = new Set<string>([file]);
+    // 链深度语义:断链(父文件缺失)也计入深度,即"自称是修订版"即 v2;环由 seen 集合终止
     while (cur.revisionOf && !seen.has(cur.revisionOf)) {
       seen.add(cur.revisionOf);
       depth += 1;

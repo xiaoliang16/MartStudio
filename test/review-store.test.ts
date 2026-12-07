@@ -1,4 +1,4 @@
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -12,9 +12,10 @@ import {
   requestRevision,
 } from "../src/agents/review-store.js";
 
-function seedCopies(records: Record<string, unknown>): string {
+function seedCopies(t: TestContext, records: Record<string, unknown>): string {
   const dir = mkdtempSync(join(tmpdir(), "review-"));
   mkdirSync(dir, { recursive: true });
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
   for (const [name, rec] of Object.entries(records)) {
     writeFileSync(join(dir, name), JSON.stringify(rec), "utf8");
   }
@@ -35,8 +36,8 @@ const BASE = {
   savedAt: "2026-12-07T02:00:00.000Z",
 };
 
-test("队列:无 status 旧档与 pending 入队;approved/revision_requested 不入;savedAt 升序;过滤", () => {
-  const dir = seedCopies({
+test("队列:无 status 旧档与 pending 入队;approved/revision_requested 不入;savedAt 升序;过滤", (t) => {
+  const dir = seedCopies(t, {
     "20261207-SKU-1001-taobao_detail-mega_sale__1.json": { ...BASE, status: "approved" },
     "20261207-SKU-1002-xhs_note-seeding__1.json": { ...BASE, sku: "SKU-1002", formId: "xhs_note", savedAt: "2026-12-07T03:00:00.000Z" }, // 一期旧档(无 status)
     "20261207-SKU-1001-taobao_detail-mega_sale__2.json": { ...BASE, status: "revision_requested" },
@@ -52,16 +53,16 @@ test("队列:无 status 旧档与 pending 入队;approved/revision_requested 不
   assert.equal(listQueue(dir, { sku: "SKU-NOPE" }).length, 0);
 });
 
-test("队列:目录不存在 = 空队列;坏 JSON fail-fast 抛错且含文件名", () => {
+test("队列:目录不存在 = 空队列;坏 JSON fail-fast 抛错且含文件名", (t) => {
   const missing = join(tmpdir(), "review-nope-");
   assert.deepEqual(listQueue(missing), []);
-  const dir = seedCopies({});
+  const dir = seedCopies(t, {});
   writeFileSync(join(dir, "bad.json"), "{oops", "utf8");
   assert.throws(() => listQueue(dir), /bad\.json/);
 });
 
-test("链深度:revisionOf 回溯计数,断链/环不炸", () => {
-  const dir = seedCopies({
+test("链深度:revisionOf 回溯计数,断链/环不炸", (t) => {
+  const dir = seedCopies(t, {
     "20261207-SKU-1001-taobao_detail-mega_sale__1.json": { ...BASE, status: "revision_requested" },
     "20261207-SKU-1001-taobao_detail-mega_sale__2.json": { ...BASE, status: "pending", revisionOf: "20261207-SKU-1001-taobao_detail-mega_sale__1.json" },
   });
@@ -69,12 +70,20 @@ test("链深度:revisionOf 回溯计数,断链/环不炸", () => {
   assert.equal(q.length, 1);
   assert.equal(q[0].chainDepth, 2);
   // 断链:revisionOf 指向不存在的文件 → 深度按已知链算,不抛错
-  const dir2 = seedCopies({ "a.json": { ...BASE, revisionOf: "ghost.json" } });
+  const dir2 = seedCopies(t, { "a.json": { ...BASE, revisionOf: "ghost.json" } });
   assert.equal(listQueue(dir2)[0].chainDepth, 2);
+  // 环:a、b 互指为修订版 → 深度止于 2,不死循环,两稿都在队列
+  const dir3 = seedCopies(t, {
+    "a.json": { ...BASE, status: "pending", revisionOf: "b.json" },
+    "b.json": { ...BASE, status: "pending", revisionOf: "a.json" },
+  });
+  const cycle = listQueue(dir3);
+  assert.equal(cycle.length, 2);
+  assert.deepEqual(cycle.map((i) => i.chainDepth), [2, 2]);
 });
 
-test("低覆盖标记:coverage.sellingPointRatio < 2/3 时 lowCoverage=true", () => {
-  const dir = seedCopies({
+test("低覆盖标记:coverage.sellingPointRatio < 2/3 时 lowCoverage=true", (t) => {
+  const dir = seedCopies(t, {
     "low.json": { ...BASE, coverage: { sellingPointRatio: 0.5, sellingPoints: [{ hit: false }], params: [] } },
     "high.json": { ...BASE, savedAt: "2026-12-07T02:30:00.000Z", coverage: { sellingPointRatio: 1, sellingPoints: [{ hit: true }], params: [] } },
     "none.json": { ...BASE, savedAt: "2026-12-07T02:45:00.000Z", coverageSkipped: "SKU 不在目录" },
@@ -86,8 +95,8 @@ test("低覆盖标记:coverage.sellingPointRatio < 2/3 时 lowCoverage=true", ()
   assert.equal(LOW_COVERAGE_THRESHOLD, 2 / 3);
 });
 
-test("approve:pending/旧档 → approved 写 history;非法转移各自拒绝且不写入", () => {
-  const dir = seedCopies({
+test("approve:pending/旧档 → approved 写 history;非法转移各自拒绝且不写入", (t) => {
+  const dir = seedCopies(t, {
     "p.json": { ...BASE },
     "old.json": { ...BASE, savedAt: "2026-12-07T01:30:00.000Z" },
     "a.json": { ...BASE, savedAt: "2026-12-07T01:40:00.000Z", status: "approved" },
@@ -111,8 +120,8 @@ test("approve:pending/旧档 → approved 写 history;非法转移各自拒绝�
   assert.match(approve(dir, "ghost.json").error!, /ghost\.json/);
 });
 
-test("requestRevision:写 status+批注+署名;空批注拒绝;重复打回拒绝", () => {
-  const dir = seedCopies({ "p.json": { ...BASE } });
+test("requestRevision:写 status+批注+署名;空批注拒绝;重复打回拒绝", (t) => {
+  const dir = seedCopies(t, { "p.json": { ...BASE } });
   assert.match(requestRevision(dir, "p.json", "   ").error!, /批注不能为空/);
   assert.deepEqual(requestRevision(dir, "p.json", "价格改为到手价叙事\n第二段换个生活化说法", "阿禾"), { ok: true });
   const rec = readJson(dir, "p.json");
@@ -123,8 +132,8 @@ test("requestRevision:写 status+批注+署名;空批注拒绝;重复打回拒�
   assert.match(requestRevision(dir, "p.json", "再打回").error!, /勿重复打回/);
 });
 
-test("markSuperseded:只追加 supersededBy,其余不动;loadCopy 错误分支", () => {
-  const dir = seedCopies({ "p.json": { ...BASE, status: "revision_requested" } });
+test("markSuperseded:只追加 supersededBy,其余不动;loadCopy 错误分支", (t) => {
+  const dir = seedCopies(t, { "p.json": { ...BASE, status: "revision_requested" } });
   markSuperseded(dir, "p.json", "20261208-SKU-1001-taobao_detail-mega_sale__1.json");
   const rec = readJson(dir, "p.json");
   assert.equal(rec.supersededBy, "20261208-SKU-1001-taobao_detail-mega_sale__1.json");
