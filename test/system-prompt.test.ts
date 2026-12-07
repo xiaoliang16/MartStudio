@@ -101,5 +101,7 @@ test("revisionMode:注入修订规则段;默认缺失", () => {
   assert.ok(p.includes("get_product 仍必须调用"), "事实护栏不放松");
   assert.ok(p.includes("revision_of"), "save_copy 契约");
   assert.ok(p.includes("只修改批注涉及的部分"), "定向修改");
+  assert.ok(p.includes("get_hits 可跳过"), "范文检索豁免");
+  assert.ok(p.includes("未给出原稿或 revision_of"), "指令缺参兜底");
   assert.ok(p.includes("优先于硬规则 3") && p.includes("绝不编造"), "优先级声明");
 });
