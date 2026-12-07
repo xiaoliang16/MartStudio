@@ -215,7 +215,7 @@ test("修订前置校验:原稿不存在/非待修订/已取代/口径不一致 
   // 口径不一致:形态不同(报口径或未知形态均可)
   assert.match(
     String(await tool.execute({ ...detailArgs(), scenario_id: "mega_sale", form_id: "taobao_title", revision_of: original })),
-    /口径.*一致|未知形态/,
+    /口径.*一致/,
   );
   assert.equal(readdirSync(dir).length, 3, "只有 3 份手工 seed(orig/p/s),无新增落盘");
 });

@@ -46,6 +46,7 @@ function readRecord(copiesDir: string, file: string): CopyRecord {
   try {
     rec = JSON.parse(readFileSync(join(copiesDir, file), "utf8"));
   } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") throw new Error(`存档不存在:${file}`);
     throw new Error(`存档解析失败:${file}(${err instanceof Error ? err.message : String(err)})`);
   }
   if (!isPlainObject(rec)) throw new Error(`存档不是 JSON 对象:${file}`);

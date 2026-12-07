@@ -229,7 +229,14 @@ export function createCopyTool(copiesDir: string, deps: CopyToolDeps): CustomToo
           }
           writeFileSync(file, JSON.stringify(record, null, 2), "utf8");
           // 修订双写顺序:先新稿(上)后取代标记(下)——中间崩溃只会多一版修订,不会丢内容
-          if (revisionOf) markSuperseded(copiesDir, revisionOf, name);
+          if (revisionOf) {
+            try {
+              markSuperseded(copiesDir, revisionOf, name);
+            } catch (err) {
+              const why = err instanceof Error ? err.message : String(err);
+              return `⚠️ 新稿已保存:${file},但标记原稿被取代失败:${why};原稿仍未被取代,可重新调用 save_copy 重试(会产生一版重复修订)`;
+            }
+          }
           const sp = coverage
             ? `卖点覆盖 ${coverage.sellingPoints.filter((s) => s.hit).length}/${coverage.sellingPoints.length}`
             : "SKU 不在目录,跳过覆盖率与品类禁用词检查";
