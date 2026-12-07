@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createCopyTool } from "../src/agents/copy-tools.js";
@@ -149,4 +149,83 @@ test("校验链顺序:禁用词优先于参数不足;taobao_title 空数组分�
   });
   assert.match(blankTag, /标签列表存在空白条目/, blankTag);
   assert.equal(readdirSync(dir).length, 0, "全部拒绝,目录应为空");
+});
+
+/** 手工造一份打回存稿(状态 revision_requested + 批注);file 必须每处不同,避免互相覆盖 */
+function seedRejected(dir: string, file: string, over: Record<string, unknown> = {}): string {
+  const rec = {
+    sku: "SKU-1001",
+    scenarioId: "mega_sale",
+    formId: "taobao_detail",
+    title: "双11囤纸尿裤攻略",
+    body: "旧正文",
+    bullets: ["瞬时吸收不反渗", "全域透气腰围", "9-14kg 服帖"],
+    savedAt: "2026-12-07T02:00:00.000Z",
+    status: "revision_requested",
+    review: {
+      history: [
+        { action: "revision_requested", reviewer: "阿禾", notes: "价格改为到手价叙事", at: "2026-12-07T03:00:00.000Z" },
+      ],
+    },
+    ...over,
+  };
+  writeFileSync(join(dir, file), JSON.stringify(rec), "utf8");
+  return file;
+}
+
+test("修订路径:revision_of 成功 → 新稿 pending+revisionOf,原稿 supersededBy", async () => {
+  const { dir, tool } = env();
+  const original = seedRejected(dir, "orig.json");
+  const out = await tool.execute({ ...detailArgs(), scenario_id: "mega_sale", revision_of: original });
+  assert.ok(out.includes("修订版"), out);
+  const files = readdirSync(dir).filter((f) => f.endsWith(".json"));
+  assert.equal(files.length, 2);
+  const newFile = files.find((f) => f !== original)!;
+  const fresh = JSON.parse(readFileSync(join(dir, newFile), "utf8"));
+  assert.equal(fresh.status, "pending");
+  assert.equal(fresh.revisionOf, original);
+  const oldRec = JSON.parse(readFileSync(join(dir, original), "utf8"));
+  assert.equal(oldRec.supersededBy, newFile);
+  assert.equal(oldRec.status, "revision_requested"); // 原稿状态不变
+  assert.equal(oldRec.body, "旧正文"); // 原稿内容不改写
+});
+
+test("修订路径:新档显式 status=pending(不传 revision_of 时)", async () => {
+  const { dir, tool } = env();
+  await tool.execute(detailArgs());
+  const file = readdirSync(dir)[0];
+  const rec = JSON.parse(readFileSync(join(dir, file), "utf8"));
+  assert.equal(rec.status, "pending");
+  assert.equal(rec.revisionOf, undefined);
+});
+
+test("修订前置校验:原稿不存在/非待修订/已取代/口径不一致 各自拒绝且不落盘", async () => {
+  const { dir, tool } = env();
+  const original = seedRejected(dir, "orig.json");
+  // 原稿不存在
+  assert.match(String(await tool.execute({ ...detailArgs(), scenario_id: "mega_sale", revision_of: "ghost.json" })), /原稿不存在/);
+  // 原稿 pending(不是打回态)
+  const p = seedRejected(dir, "p.json", { status: "pending" });
+  assert.match(String(await tool.execute({ ...detailArgs(), scenario_id: "mega_sale", revision_of: p })), /不是待修订状态/);
+  // 原稿已被取代
+  const s = seedRejected(dir, "s.json", { supersededBy: "x.json" });
+  assert.match(String(await tool.execute({ ...detailArgs(), scenario_id: "mega_sale", revision_of: s })), /已被 x\.json 取代/);
+  // 口径不一致:场景不同
+  assert.match(String(await tool.execute({ ...detailArgs(), revision_of: original })), /口径.*一致/);
+  // 口径不一致:形态不同(报口径或未知形态均可)
+  assert.match(
+    String(await tool.execute({ ...detailArgs(), scenario_id: "mega_sale", form_id: "taobao_title", revision_of: original })),
+    /口径.*一致|未知形态/,
+  );
+  assert.equal(readdirSync(dir).length, 3, "只有 3 份手工 seed(orig/p/s),无新增落盘");
+});
+
+test("修订无豁免:修订稿命中禁用词照样拒绝,且原稿不被标记取代", async () => {
+  const { dir, tool } = env();
+  const original = seedRejected(dir, "orig.json");
+  const out = await tool.execute({ ...detailArgs(), scenario_id: "mega_sale", revision_of: original, title: "全网第一好用的纸尿裤" });
+  assert.match(out, /禁用词/);
+  assert.equal(readdirSync(dir).length, 1, "拒绝,无新档");
+  const oldRec = JSON.parse(readFileSync(join(dir, original), "utf8"));
+  assert.equal(oldRec.supersededBy, undefined);
 });
