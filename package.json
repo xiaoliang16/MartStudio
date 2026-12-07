@@ -8,6 +8,7 @@
     "batch": "tsx scripts/batch.ts",
     "eval:scenario": "tsx scripts/scenario-eval.ts",
     "review": "tsx scripts/review.ts",
+    "revise": "tsx scripts/revise.ts",
     "test": "tsx --test \"test/**/*.test.ts\"",
     "typecheck": "tsc --noEmit"
   },
