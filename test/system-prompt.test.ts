@@ -92,3 +92,14 @@ test("batchMode:注入批量规则段;默认缺失", () => {
   assert.ok(p.includes("跳过当前篇") && p.includes("不等待运营回复"));
   assert.ok(p.includes("优先于硬规则 2") && p.includes("绝不编造"), "批量段优先级声明");
 });
+
+test("revisionMode:注入修订规则段;默认缺失", () => {
+  assert.ok(!buildWith().includes("修订模式"));
+  const p = buildWith({ revisionMode: true });
+  assert.ok(p.includes("## 修订模式"));
+  assert.ok(p.includes("不需要调用 select_scenario / select_form"), "口径锁定");
+  assert.ok(p.includes("get_product 仍必须调用"), "事实护栏不放松");
+  assert.ok(p.includes("revision_of"), "save_copy 契约");
+  assert.ok(p.includes("只修改批注涉及的部分"), "定向修改");
+  assert.ok(p.includes("优先于硬规则 3") && p.includes("绝不编造"), "优先级声明");
+});

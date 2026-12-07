@@ -20,6 +20,8 @@ export interface BuildSystemPromptParams {
   forms: FormEngine;
   /** 批量模式:无法交互,遇需人工确认即跳过当前篇并上报 */
   batchMode?: boolean;
+  /** 修订模式:定向修改被打回的存稿,场景/形态/SKU 由原稿锁定 */
+  revisionMode?: boolean;
 }
 
 /** 日期上下文(可注入固定日期便于测试):今天几号、本月还剩几天 */
@@ -106,6 +108,21 @@ export function buildAgentSystemPrompt(p: BuildSystemPromptParams): string {
         "本段优先于硬规则 2 的「等待运营确认」要求;硬规则 1 的「绝不编造」仍然生效。",
         "- 遇到任何「需人工确认」的工具结果(缺卡/缺 SKU/目录缺字段),不等待运营回复:跳过当前篇,在最终回复中说明原因,继续不需要确认的部分。",
         "- 正常完成的任务照常走完必走流程并存档。",
+      ].join("\n"),
+    );
+  }
+
+  if (p.revisionMode) {
+    sections.push(
+      [
+        "## 修订模式",
+        "本次运行是对被打回文案的定向修订,任务指令中已给出原稿与批注:",
+        "- 场景/形态/SKU 已由原稿锁定:不需要调用 select_scenario / select_form,追溯由存档的 revision 链承担。",
+        "- get_product 仍必须调用:事实护栏不因修订放松。",
+        "- 只修改批注涉及的部分,批注未提及的内容保持原文,不要顺手润色。",
+        "- save_copy 必须传 revision_of(任务指令中给出),sku/scenario_id/form_id 与原稿一致。",
+        "- 批注要求的事实若 get_product 未提供:停止修订,在最终回复中向运营说明缺什么、需要运营补充什么;不改稿、不编造。",
+        "本段优先于硬规则 3 的必走流程要求;硬规则 1 的「绝不编造」仍然生效。",
       ].join("\n"),
     );
   }
