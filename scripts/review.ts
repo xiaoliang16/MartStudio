@@ -1,6 +1,6 @@
 // scripts/review.ts
 /**
- * 审核工作台 CLI:npm run review [--sku SKU-1001] [--form xhs_note]
+ * 审核工作台 CLI:npm run review -- [--sku SKU-1001] [--form xhs_note](npm 传参需额外一个 --)
  * 待审队列(纯数据,不碰模型)→ 详情 → 通过 / 打回+批注 / 全部通过。
  */
 import * as readline from "node:readline/promises";
@@ -8,10 +8,26 @@ import { loadConfig } from "../src/config.js";
 import { approve, listQueue, loadCopy, requestRevision, type ReviewItem } from "../src/agents/review-store.js";
 import { renderDetail, renderQueueTable, type ChainEntry } from "../src/gateway/review-view.js";
 
+const KNOWN_FLAGS = new Set(["sku", "form"]);
+
 function flag(name: string): string | undefined {
   const args = process.argv.slice(2);
   const i = args.indexOf(`--${name}`);
   return i >= 0 && args[i + 1] && !args[i + 1].startsWith("--") ? args[i + 1] : undefined;
+}
+
+function warnBadFlags(): void {
+  const args = process.argv.slice(2);
+  for (const a of args) {
+    if (!a.startsWith("--")) continue;
+    const eq = a.indexOf("=");
+    const name = (eq >= 0 ? a.slice(2, eq) : a.slice(2)).toLowerCase();
+    if (KNOWN_FLAGS.has(name) && eq >= 0) {
+      console.warn(`⚠️ 忽略 ${a}:请用空格形式 --${name} 值(注意 npm 需要额外一个 --,如 npm run review -- --${name} 值)`);
+    } else if (!KNOWN_FLAGS.has(name)) {
+      console.warn(`⚠️ 忽略未知参数 ${a}(可用:--sku <SKU> / --form <形态id>)`);
+    }
+  }
 }
 
 /** 多行批注:逐行输入,空行结束;全空白返回 null(取消打回) */
@@ -19,7 +35,7 @@ async function readNotes(rl: readline.Interface): Promise<string | null> {
   console.log("输入打回批注(多行,空行结束):");
   const lines: string[] = [];
   for (;;) {
-    const line = await rl.question(lines.length === 0 ? "> " : "");
+    const line = await rl.question("> ");
     if (line === "") break;
     lines.push(line);
   }
@@ -43,6 +59,7 @@ function ancestorsOf(copiesDir: string, item: ReviewItem): ChainEntry[] {
 }
 
 async function main(): Promise<void> {
+  warnBadFlags();
   const cfg = await loadConfig();
   const filter = { sku: flag("sku"), formId: flag("form") };
   const filterText = [filter.sku ? `--sku ${filter.sku}` : "", filter.formId ? `--form ${filter.formId}` : ""]
