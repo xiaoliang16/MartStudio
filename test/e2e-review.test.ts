@@ -63,3 +63,32 @@ test("详情:正文/卖点/覆盖率/存档名/版本链与打回批注", (t) =>
   assert.ok(detail.includes(ROOT));
   assert.ok(detail.includes("价格改为到手价叙事"), "祖先批注");
 });
+
+test("详情:旧档缺 savedAt 不出现 undefined;coverageSkipped 分支生效", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "review-view-legacy-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const rec = {
+    sku: "SKU-2000", scenarioId: "mega_sale", formId: "taobao_detail",
+    title: "一期旧档", body: "旧正文", bullets: [],
+    coverageSkipped: "SKU 不在目录",
+  };
+  writeFileSync(join(dir, "old.json"), JSON.stringify(rec), "utf8");
+  const q = listQueue(dir);
+  const detail = renderDetail(q[0], []);
+  assert.ok(!detail.includes("undefined"), detail);
+  assert.ok(detail.includes("覆盖率:SKU 不在目录"), detail);
+  assert.ok(detail.includes("保存于 -"), detail);
+});
+
+test("队列表格:标题中的竖线与 CRLF 折叠为空格,不留裸 CR", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "review-view-cell-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const rec = {
+    sku: "SKU-3000", scenarioId: "seeding", formId: "xhs_note",
+    title: "a|b\r\nc", body: "正文", bullets: [], savedAt: "2026-12-01T00:00:00.000Z",
+  };
+  writeFileSync(join(dir, "20261201-SKU-3000-xhs_note-seeding__1.json"), JSON.stringify(rec), "utf8");
+  const table = renderQueueTable(listQueue(dir));
+  assert.ok(table.includes("a b c"), table);
+  assert.ok(!table.includes("\r"), "不应残留裸 CR");
+});

@@ -30,7 +30,7 @@ function coverageCell(item: ReviewItem): string {
 }
 
 export function renderQueueTable(items: ReviewItem[]): string {
-  const cell = (s: string) => s.replace(/[|\n]/g, " ");
+  const cell = (s: string) => s.replace(/[\r\n|]+/g, " ");
   const lines = [
     "| # | 日期 | SKU | 形态 | 场景 | 版 | 卖点覆盖 | 标题 |",
     "|---|---|---|---|---|---|---|---|",
@@ -43,13 +43,17 @@ export function renderQueueTable(items: ReviewItem[]): string {
   return lines.join("\n");
 }
 
+/**
+ * 渲染稿件详情。
+ * @param ancestors 版本链,须按根 → 父顺序排列,且不含本稿自身
+ */
 export function renderDetail(item: ReviewItem, ancestors: ChainEntry[]): string {
   const r = item.record;
   const lines: string[] = [
     `## ${r.title}`,
     "",
     `存档:${item.file}(修订请运行:npm run revise -- ${item.file})`,
-    `口径:SKU ${r.sku} / 场景 ${r.scenarioId} / 形态 ${r.formId} · v${item.chainDepth} · 保存于 ${r.savedAt}`,
+    `口径:SKU ${r.sku} / 场景 ${r.scenarioId} / 形态 ${r.formId} · v${item.chainDepth} · 保存于 ${item.savedAt || "-"}`,
   ];
   if (r.coverage) {
     const sp = r.coverage.sellingPoints;
