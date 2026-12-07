@@ -109,3 +109,27 @@ test("e2e:前置校验失败不消耗模型(pending 稿不可修订)", async (t)
   assert.equal(mock.state.callCount, 0, "前置校验失败不应调用模型");
   await gateway.stop();
 });
+
+test("e2e:批注事实缺失→agent 上报不改稿(无新档,finalReply 带上报)", async (t) => {
+  const tmp = mkdtempSync(join(tmpdir(), "revise-e2e3-"));
+  const copiesDir = join(tmp, "copies");
+  seedRejected(copiesDir);
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+
+  const { gateway, mock } = await makeGateway(copiesDir, tmp);
+  mock.setResponses(
+    scriptedToolCallScenario(
+      "get_product",
+      { sku: "SKU-1001" },
+      "批注要求的到手价不在商品目录中,无法完成修订;请运营补充价格信息后重试。",
+    ),
+  );
+
+  const r = await gateway.runReviseUnit(ORIGINAL);
+  assert.ok(r.ok, r.error ?? "run failed");
+  assert.ok(r.finalReply!.includes("无法完成修订"), `finalReply 应回传上报:${r.finalReply}`);
+  assert.equal(findRevisionResult(copiesDir, ORIGINAL), undefined, "未产生修订存档");
+  const oldRec = JSON.parse(readFileSync(join(copiesDir, ORIGINAL), "utf8"));
+  assert.equal(oldRec.supersededBy, undefined, "原稿未被取代");
+  await gateway.stop();
+});

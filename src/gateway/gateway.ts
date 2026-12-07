@@ -364,6 +364,9 @@ export class Gateway {
       if ("error" in loaded) return { ok: false, error: loaded.error };
       const problem = checkRevivable(loaded.record, copyFile);
       if (problem) return { ok: false, error: problem };
+      if (this.cfg.enableCustomTools && this.businessToolDefs.length === 0) {
+        return { ok: false, error: "gateway 未 start,业务工具未装配,无法修订" };
+      }
 
       const runId = randomUUID();
       const session = newSession(this.cfg, sessionKey);
