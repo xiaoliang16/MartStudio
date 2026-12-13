@@ -92,6 +92,15 @@ export function buildAgentSystemPrompt(p: BuildSystemPromptParams): string {
       "- 版本数由运营指定,默认 1 篇;要求多篇时每篇单独存档,风格拉开差异。",
     ].join("\n"),
     [
+      "## 商品建档(对话式)",
+      "素材建档走两步:parse_product_assets(素材路径)出草稿 → 运营确认后 save_product 落库:",
+      "- 草稿只在对话中流转;必须把完整草稿(含证据、待补充、需确认标记)展示给运营,等确认或修正后才能调用 save_product。禁止未经确认直接落库。",
+      "- 标注「需确认」的字段(尤其价格)必须得到运营明确回应,才能进入落库参数;运营口头修正以口头为准(比图上信息更权威)。",
+      "- 「待补充」字段若运营未给值,落库参数中相应字段留空/缺省,不得沿用图外猜测。",
+      "- save_product 前核对 SKU(草稿建议值或运营指定值)。",
+      "本段优先于硬规则 1 与 3 对建档流程的约束:建档的事实来源是图片证据与运营确认(get_product/必走文案流程不适用);「绝不编造、不沿用图外猜测」仍然生效。",
+    ].join("\n"),
+    [
       "## Environment",
       `- Workspace: ${p.cfg.workspaceDir}`,
       `- Channel: ${p.channelType} (conversation ${p.conversationId}, session key ${p.sessionKey})`,

@@ -7,6 +7,7 @@
  *   MINI_OPENCLAW_STATE_DIR    状态目录（默认 <cwd>/.mini-openclaw）
  *   MINI_OPENCLAW_MODEL_MODE   mock | real
  *   MINI_OPENCLAW_MODEL_PROVIDER / MINI_OPENCLAW_MODEL_ID   真实模型的 provider 与模型 id
+ *   MINI_OPENCLAW_VISION_MODE / MINI_OPENCLAW_VISION_BASE_URL / MINI_OPENCLAW_VISION_MODEL_ID   视觉层配置
  */
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -21,6 +22,15 @@ export interface ModelConfig {
   thinkingLevel: ThinkingLevel;
   /** OpenAI 兼容端点（本地 vLLM / Ollama / LM Studio） */
   baseUrl?: string;
+}
+
+export interface VisionConfig {
+  /** mock=进程内剧本（测试/演示）；real=OpenAI 兼容 vision 端点 */
+  mode: "mock" | "real";
+  /** OpenAI 兼容端点，如 https://open.bigmodel.cn/api/paas/v4 */
+  baseUrl?: string;
+  /** vision 模型 id，如 glm-4v-plus / qwen-vl-max / gpt-4o */
+  modelId: string;
 }
 
 export interface MiniOpenClawConfig {
@@ -38,6 +48,9 @@ export interface MiniOpenClawConfig {
   copiesDir: string;
 
   model: ModelConfig;
+
+  /** 视觉层配置（apiKey 只走环境变量 MINI_OPENCLAW_VISION_API_KEY，不进配置文件） */
+  vision: VisionConfig;
 
   /** 暴露给 Agent 的内置工具白名单 */
   builtInTools: string[];
@@ -62,6 +75,10 @@ export function defaultConfig(cwd: string = process.cwd()): MiniOpenClawConfig {
       modelId: "mock-1",
       thinkingLevel: "off",
     },
+    vision: {
+      mode: "mock",
+      modelId: "mock-vision-1",
+    },
     builtInTools: ["read", "ls", "bash", "grep", "find"],
     enableCustomTools: true,
     extraInstructions: [],
@@ -79,6 +96,7 @@ export async function loadConfig(cwd: string = process.cwd()): Promise<MiniOpenC
     };
     const file = mod.default ?? {};
     cfg.model = { ...cfg.model, ...(file.model ?? {}) };
+    if (file.vision) cfg.vision = { ...cfg.vision, ...file.vision };
     if (file.builtInTools) cfg.builtInTools = file.builtInTools;
     if (file.enableCustomTools !== undefined) cfg.enableCustomTools = file.enableCustomTools;
     if (file.extraInstructions) cfg.extraInstructions = file.extraInstructions;
@@ -98,6 +116,11 @@ export async function loadConfig(cwd: string = process.cwd()): Promise<MiniOpenC
   if (envMode === "mock" || envMode === "real") cfg.model.mode = envMode;
   if (process.env.MINI_OPENCLAW_MODEL_PROVIDER) cfg.model.provider = process.env.MINI_OPENCLAW_MODEL_PROVIDER;
   if (process.env.MINI_OPENCLAW_MODEL_ID) cfg.model.modelId = process.env.MINI_OPENCLAW_MODEL_ID;
+
+  const envVisionMode = process.env.MINI_OPENCLAW_VISION_MODE;
+  if (envVisionMode === "mock" || envVisionMode === "real") cfg.vision.mode = envVisionMode;
+  if (process.env.MINI_OPENCLAW_VISION_BASE_URL) cfg.vision.baseUrl = process.env.MINI_OPENCLAW_VISION_BASE_URL;
+  if (process.env.MINI_OPENCLAW_VISION_MODEL_ID) cfg.vision.modelId = process.env.MINI_OPENCLAW_VISION_MODEL_ID;
 
   return cfg;
 }

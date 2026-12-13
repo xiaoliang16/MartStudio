@@ -16,6 +16,8 @@ export interface Product {
   originalPrice?: number;
   params: Record<string, string>;
   sellingPoints: string[];
+  /** 溯源:素材建档入库时的来源文件与时间(人工维护的旧数据无此字段) */
+  source?: { files: string[]; at: string };
 }
 
 export interface Catalog {
@@ -23,6 +25,8 @@ export interface Catalog {
   /** 关键字模糊搜索:匹配 sku/名称/品类/品牌(大小写不敏感);空关键字返回全部 */
   search(keyword: string): Product[];
   all(): Product[];
+  /** 运行时追加(素材建档入库):校验必填/SKU 唯一后更新内存索引;文件写入由调用方(save_product)负责 */
+  append(product: Product): { ok: true; error?: undefined } | { ok: false; error: string };
 }
 
 interface ProductsFile {
@@ -68,5 +72,21 @@ export function loadCatalog(productsPath: string): Catalog {
       );
     },
     all: () => list,
+    append: (p) => {
+      if (!p || typeof p !== "object") return { ok: false, error: "商品条目不是对象" };
+      if (!p.sku || !p.name || !p.category) {
+        return { ok: false, error: `商品缺少 sku/name/category:${JSON.stringify(p).slice(0, 80)}` };
+      }
+      if (p.price !== undefined && typeof p.price !== "number") return { ok: false, error: `商品 ${p.sku} 的 price 必须是数字` };
+      if (p.originalPrice !== undefined && typeof p.originalPrice !== "number") {
+        return { ok: false, error: `商品 ${p.sku} 的 originalPrice 必须是数字` };
+      }
+      if (bySku.has(p.sku)) return { ok: false, error: `SKU 已存在:${p.sku}` };
+      // 浅拷贝仅顶层:params/sellingPoints/source 仍与调用方共享,追加后调用方不得再修改传入对象
+      const norm: Product = { ...p, params: p.params ?? {}, sellingPoints: p.sellingPoints ?? [] };
+      list.push(norm);
+      bySku.set(norm.sku, norm);
+      return { ok: true };
+    },
   };
 }

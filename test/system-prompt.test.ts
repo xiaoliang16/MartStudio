@@ -105,3 +105,14 @@ test("revisionMode:注入修订规则段;默认缺失", () => {
   assert.ok(p.includes("未给出原稿或 revision_of"), "指令缺参兜底");
   assert.ok(p.includes("优先于硬规则 3") && p.includes("绝不编造"), "优先级声明");
 });
+
+test("建档规则段:两步流程/禁止未确认落库/需确认必须回应", () => {
+  const p = buildWith();
+  assert.ok(p.includes("## 商品建档"), "段落标题");
+  assert.ok(p.includes("parse_product_assets"), "第一步工具");
+  assert.ok(p.includes("save_product"), "第二步工具");
+  assert.ok(p.includes("禁止未经确认直接落库"), "硬约束");
+  assert.ok(p.includes("必须得到运营明确回应"), "需确认字段");
+  assert.ok(p.includes("以口头为准"), "口头修正优先");
+  assert.ok(p.includes("优先于硬规则 1 与 3"), "优先级声明");
+});

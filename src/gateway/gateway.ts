@@ -40,6 +40,9 @@ import { buildBatchPrompt } from "./batch.js";
 import type { BatchUnit } from "./batch.js";
 import { loadCopy } from "../agents/review-store.js";
 import { buildRevisePrompt, checkRevivable } from "./revise.js";
+import { loadVisionLayer } from "../agents/vision.js";
+import type { VisionLayer } from "../agents/vision.js";
+import { createIngestTools } from "../agents/ingest-tools.js";
 
 const log = createLogger("gateway");
 
@@ -48,6 +51,8 @@ export interface GatewayOptions {
   modelLayer: ModelLayer;
   /** 显示用：模型标签 */
   modelLabel: string;
+  /** 测试注入的视觉层(缺省按 cfg.vision 装配) */
+  visionLayer?: VisionLayer;
 }
 
 export class Gateway {
@@ -62,6 +67,8 @@ export class Gateway {
   private readonly forms: FormEngine;
   /** 爆款范文库(空目录为合法空库) */
   private readonly hits: HitStore;
+  /** 视觉层(素材建档用) */
+  private readonly vision: VisionLayer;
   /** 业务工具(start 时装配) */
   private businessTools: CustomTool[] = [];
   private businessToolDefs: ToolDefinition[] = [];
@@ -80,6 +87,7 @@ export class Gateway {
     this.styles = loadStyleEngine(join(this.cfg.dataDir, "styles.yaml"));
     this.forms = loadFormEngine(join(this.cfg.dataDir, "forms.yaml"));
     this.hits = loadHitStore(join(this.cfg.dataDir, "hits"));
+    this.vision = options.visionLayer ?? loadVisionLayer(this.cfg);
   }
 
   registerChannel(channel: Channel): void {
@@ -88,7 +96,8 @@ export class Gateway {
   }
 
   async start(): Promise<void> {
-    const catalog = loadCatalog(join(this.cfg.dataDir, "products.json"));
+    const productsPath = join(this.cfg.dataDir, "products.json");
+    const catalog = loadCatalog(productsPath);
     this.businessTools = [
       ...createCatalogTools(catalog, this.styles),
       ...createScenarioTool(this.styles, (scenarioId, rationale) => {
@@ -101,6 +110,12 @@ export class Gateway {
       }),
       ...createHitTools(this.hits),
       ...createCopyTool(this.cfg.copiesDir, { styles: this.styles, forms: this.forms, catalog }),
+      ...createIngestTools({
+        catalog,
+        styles: this.styles,
+        vision: this.vision,
+        productsPath,
+      }),
     ];
     this.businessToolDefs = toToolDefinitions(this.businessTools);
     if (!this.cfg.enableCustomTools) {
